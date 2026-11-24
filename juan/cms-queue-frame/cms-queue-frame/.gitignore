@@ -1,0 +1,12 @@
+# build output
+*.exe
+*.o
+*.obj
+apdemo
+test_audio_params
+# editor / OS
+.vscode/
+.vs/
+*.user
+.DS_Store
+Thumbs.db
