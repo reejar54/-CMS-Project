@@ -19,17 +19,33 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="RS232Comm.h" />
+    <ClCompile Include="Codec.cpp" />
+    <ClCompile Include="Comms.cpp" />
+    <ClCompile Include="DemoFrame.cpp" />
+    <ClCompile Include="Diagnostics.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="message.c" />
+    <ClCompile Include="Phonebook.cpp" />
+    <ClCompile Include="queue.c" />
+    <ClCompile Include="RS232Comm.cpp" />
+    <ClCompile Include="sound.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="home station.cpp" />
-    <ClCompile Include="RS232Comm.cpp" />
+    <ClInclude Include="Codec.h" />
+    <ClInclude Include="Comms.h" />
+    <ClInclude Include="DemoFrame.h" />
+    <ClInclude Include="Diagnostics.h" />
+    <ClInclude Include="message.h" />
+    <ClInclude Include="Phonebook.h" />
+    <ClInclude Include="queue.h" />
+    <ClInclude Include="RS232Comm.h" />
+    <ClInclude Include="sound.h" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{d1a34190-3378-49e6-9d17-83b517793dfe}</ProjectGuid>
-    <RootNamespace>homestation</RootNamespace>
+    <ProjectGuid>{478a1c11-8704-41ed-a43f-e27ac0120b91}</ProjectGuid>
+    <RootNamespace>ful</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />

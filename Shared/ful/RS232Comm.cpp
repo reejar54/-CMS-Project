@@ -113,4 +113,3 @@ static int SetComParms(HANDLE* hCom, int nComRate, int nComBits, COMMTIMEOUTS ti
 	timeout.WriteTotalTimeoutConstant = 5000;
 	return SetCommTimeouts(*hCom, &timeout) != 0;
 }
-

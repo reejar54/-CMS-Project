@@ -13,9 +13,15 @@
 // Initializes the port and sets the communication parameters
 void initPort(HANDLE* hCom, wchar_t* COMPORT, int nComRate, int nComBits, COMMTIMEOUTS timeout) {
 	createPortFile(hCom, COMPORT);						// Initializes hCom to point to PORT#
-	purgePort(hCom);									// Purges the COM port
-	SetComParms(hCom, nComRate, nComBits, timeout);		// Uses the DCB structure to set up the COM port
-	purgePort(hCom);
+	if (*hCom == INVALID_HANDLE_VALUE) return;
+    purgePort(hCom);
+    if (!SetComParms(hCom, nComRate, nComBits, timeout)) {
+        printf("\nUnable to configure COM port. Error: 0x%lx\n", GetLastError());
+        CloseHandle(*hCom);
+        *hCom = INVALID_HANDLE_VALUE;
+        return;
+    }
+    purgePort(hCom);
 }
 
 // Purge any outstanding requests on the serial port (initialize)
@@ -25,51 +31,39 @@ void purgePort(HANDLE* hCom) {
 
 // Output/Input messages to/from ports 
 void outputToPort(HANDLE* hCom, LPCVOID buf, DWORD szBuf) {
-	int i=0;
-	DWORD NumberofBytesTransmitted;
-	LPDWORD lpErrors=0;
-	LPCOMSTAT lpStat=0; 
-
-	i = WriteFile(
-		*hCom,										// Write handle pointing to COM port
-		buf,										// Buffer size
-		szBuf,										// Size of buffer
-		&NumberofBytesTransmitted,					// Written number of bytes
-		NULL
-	);
-	// Handle the timeout error
-	if (i == 0) {
-		printf("\nWrite Error: 0x%x\n", GetLastError());
-		ClearCommError(hCom, lpErrors, lpStat);		// Clears the device error flag to enable additional input and output operations. Retrieves information ofthe communications error.	
-	}
-	else
-		printf("\nSuccessful transmission, there were %ld bytes transmitted\n", NumberofBytesTransmitted);
+    const BYTE* bytes = static_cast<const BYTE*>(buf);
+    DWORD total = 0;
+    while (total < szBuf) {
+        DWORD written = 0;
+        if (!WriteFile(*hCom, bytes + total, szBuf - total, &written, NULL)) {
+            printf("\nWrite Error: 0x%lx\n", GetLastError());
+            DWORD errors = 0;
+            COMSTAT stat = {};
+            ClearCommError(*hCom, &errors, &stat);
+            return;
+        }
+        if (written == 0) {
+            printf("\nWrite timed out after %lu bytes.\n", total);
+            return;
+        }
+        total += written;
+    }
+    printf("\nSuccessful transmission, there were %lu bytes transmitted\n", total);
 }
 
 DWORD inputFromPort(HANDLE* hCom, LPVOID buf, DWORD szBuf) {
-	int i = 0;
-	DWORD NumberofBytesRead;
-	LPDWORD lpErrors = 0;
-	LPCOMSTAT lpStat = 0;
-
-	i = ReadFile(
-		*hCom,										// Read handle pointing to COM port
-		buf,										// Buffer size
-		szBuf,  									// Size of buffer - Maximum number of bytes to read
-		&NumberofBytesRead,
-		NULL
-	);
-	// Handle the timeout error
-	if (i == 0) {
-		printf("\nRead Error: 0x%x\n", GetLastError());
-		ClearCommError(hCom, lpErrors, lpStat);		// Clears the device error flag to enable additional input and output operations. Retrieves information ofthe communications error.
-	}
-	else
-		printf("\nSuccessful reception!, There were %ld bytes read\n", NumberofBytesRead);
-
-	return(NumberofBytesRead);
+    DWORD bytesRead = 0;
+    if (!ReadFile(*hCom, buf, szBuf, &bytesRead, NULL)) {
+        printf("\nRead Error: 0x%lx\n", GetLastError());
+        DWORD errors = 0;
+        COMSTAT stat = {};
+        ClearCommError(*hCom, &errors, &stat);
+        return 0;
+    }
+    if (bytesRead != 0)
+        printf("\nSuccessful reception! There were %lu bytes read\n", bytesRead);
+    return bytesRead;
 }
-
 
 
 // Sub functions called by above functions
@@ -116,7 +110,6 @@ static int SetComParms(HANDLE* hCom, int nComRate, int nComBits, COMMTIMEOUTS ti
 	timeout.ReadIntervalTimeout = 500;				// Maximum time allowed to elapse before arival of next byte in milliseconds. If the interval between the arrival of any two bytes exceeds this amount, the ReadFile operation is completed and buffered data is returned
 	timeout.ReadTotalTimeoutMultiplier = 1;			// The multiplier used to calculate the total time-out period for read operations in milliseconds. For each read operation this value is multiplied by the requested number of bytes to be read
 	timeout.ReadTotalTimeoutConstant = 5000;		// A constant added to the calculation of the total time-out period. This constant is added to the resulting product of the ReadTotalTimeoutMultiplier and the number of bytes (above).
-	SetCommTimeouts(*hCom, &timeout);
-	return(1);
+	timeout.WriteTotalTimeoutConstant = 5000;
+	return SetCommTimeouts(*hCom, &timeout) != 0;
 }
-

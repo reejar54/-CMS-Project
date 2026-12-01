@@ -19,11 +19,21 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Codec.cpp" />
+    <ClCompile Include="message.c" />
+    <ClCompile Include="Phonebook.cpp" />
+    <ClCompile Include="queue.c" />
     <ClCompile Include="ReceivingStation.cpp" />
     <ClCompile Include="RS232Comm.cpp" />
+    <ClCompile Include="sound.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Codec.h" />
+    <ClInclude Include="message.h" />
+    <ClInclude Include="Phonebook.h" />
+    <ClInclude Include="queue.h" />
     <ClInclude Include="RS232Comm.h" />
+    <ClInclude Include="sound.h" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
