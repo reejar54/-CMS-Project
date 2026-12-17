@@ -1,7 +1,0 @@
-<Solution>
-  <Configurations>
-    <Platform Name="x64" />
-    <Platform Name="x86" />
-  </Configurations>
-  <Project Path="audio.vcxproj" Id="0f6dc216-6fe8-41d1-945b-57d2df8e2485" />
-</Solution>
