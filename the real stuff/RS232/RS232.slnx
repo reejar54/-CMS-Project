@@ -1,7 +1,0 @@
-<Solution>
-  <Configurations>
-    <Platform Name="x64" />
-    <Platform Name="x86" />
-  </Configurations>
-  <Project Path="RS232.vcxproj" Id="dd001532-05c3-4650-9ec0-a5630b572c85" />
-</Solution>
