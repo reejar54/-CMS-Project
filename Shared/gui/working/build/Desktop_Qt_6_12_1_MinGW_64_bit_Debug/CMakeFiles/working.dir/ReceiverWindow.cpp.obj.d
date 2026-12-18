@@ -709,6 +709,7 @@ CMakeFiles/working.dir/ReceiverWindow.cpp.obj: \
  C:/Qt/Tools/mingw1510_64/x86_64-w64-mingw32/include/winsvc.h \
  C:/Qt/Tools/mingw1510_64/x86_64-w64-mingw32/include/mcx.h \
  C:/Qt/Tools/mingw1510_64/x86_64-w64-mingw32/include/imm.h \
+ C:\Users\rajio\OneDrive\Desktop\gui\working\Codec.h \
  C:/Qt/6.12.1/mingw_64/include/QtWidgets/QVBoxLayout \
  C:/Qt/6.12.1/mingw_64/include/QtWidgets/qboxlayout.h \
  C:/Qt/6.12.1/mingw_64/include/QtWidgets/qlayout.h \
@@ -733,6 +734,8 @@ CMakeFiles/working.dir/ReceiverWindow.cpp.obj: \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qguiapplication.h \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qinputmethod.h \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qguiapplication_platform.h \
+ C:/Qt/6.12.1/mingw_64/include/QtCore/QPointer \
+ C:/Qt/6.12.1/mingw_64/include/QtCore/qpointer.h \
  C:/Qt/6.12.1/mingw_64/include/QtCore/QTime \
  C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/thread \
  C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/bits/std_thread.h \

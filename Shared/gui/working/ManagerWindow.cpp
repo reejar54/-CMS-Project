@@ -8,9 +8,11 @@
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QApplication>
+#include <QPointer>
 #include <QTime>
 #include <QDateTime>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 #include <functional>
@@ -27,20 +29,54 @@ void playSamplesAsync(QPushButton* button, const QVector<qint16>& samples,
         return;
     }
 
-    if (button) button->setEnabled(false);
+    // FIX 5: QPointer so the thread never touches a destroyed button.
+    QPointer<QPushButton> safeBtn(button);
+    if (safeBtn) safeBtn->setEnabled(false);
     QVector<qint16> bufferCopy = samples;
 
-    std::thread([button, buf = std::move(bufferCopy), logFn]() mutable {
+    std::thread([safeBtn, buf = std::move(bufferCopy), logFn]() mutable {
         bool ok = false;
         if (InitializePlayback() != 0) {
             ok = (PlayBuffer(buf.data(), static_cast<long>(buf.size())) == 1);
             ClosePlayback();
         }
-        QMetaObject::invokeMethod(qApp, [button, ok, logFn]() {
-            if (button) button->setEnabled(true);
+        QMetaObject::invokeMethod(qApp, [safeBtn, ok, logFn]() {
+            if (safeBtn) safeBtn->setEnabled(true);
             logFn(ok ? "Audio playback finished." : "Audio playback failed (check output device).");
         }, Qt::QueuedConnection);
     }).detach();
+}
+
+QByteArray buildAudioPacketV2(std::uint16_t senderId,
+                              std::uint16_t receiverId,
+                              std::uint8_t compMode,
+                              std::uint32_t sampleCount,
+                              const std::uint8_t* payload,
+                              std::uint32_t payloadBytes) {
+    const unsigned char header[17] = {
+        'A', 'U', 'D', '2',
+        static_cast<unsigned char>(senderId),
+        static_cast<unsigned char>(senderId >> 8),
+        static_cast<unsigned char>(receiverId),
+        static_cast<unsigned char>(receiverId >> 8),
+        compMode,
+        static_cast<unsigned char>(sampleCount),
+        static_cast<unsigned char>(sampleCount >> 8),
+        static_cast<unsigned char>(sampleCount >> 16),
+        static_cast<unsigned char>(sampleCount >> 24),
+        static_cast<unsigned char>(payloadBytes),
+        static_cast<unsigned char>(payloadBytes >> 8),
+        static_cast<unsigned char>(payloadBytes >> 16),
+        static_cast<unsigned char>(payloadBytes >> 24)
+    };
+
+    QByteArray out;
+    out.reserve(17 + static_cast<int>(payloadBytes));
+    out.append(reinterpret_cast<const char*>(header), sizeof(header));
+    if (payload && payloadBytes > 0) {
+        out.append(reinterpret_cast<const char*>(payload), static_cast<int>(payloadBytes));
+    }
+    return out;
 }
 } // namespace
 
@@ -292,6 +328,7 @@ void ManagerWindow::setupUi() {
     auto* controlsGrid = new QGridLayout();
     compressionCombo_ = new QComboBox(this);
     compressionCombo_->addItem("8-bit u-Law (2:1 Voice)", static_cast<int>(CompressionMode::MuLaw));
+    compressionCombo_->addItem("IMA ADPCM (4:1 Voice)", static_cast<int>(CompressionMode::Adpcm));
     compressionCombo_->addItem("Run-Length Encoding (RLE)", static_cast<int>(CompressionMode::Rle));
     compressionCombo_->addItem("OFF (Raw 16-bit PCM)", static_cast<int>(CompressionMode::None));
 
@@ -464,39 +501,47 @@ void ManagerWindow::startTimedRecording() {
 
     recordTimer_->start();
 
-    std::thread([this, samples]() {
+    // FIX 5: QPointer so the thread never touches a destroyed window.
+    QPointer<ManagerWindow> self(this);
+
+    std::thread([self, samples]() {
         int ok = 0;
         if (InitializeRecording() != 0) {
             ok = RecordBuffer(iBigBuf, samples);
             CloseRecording();
         }
 
-        QMetaObject::invokeMethod(this, [this, ok, samples]() {
-            recordTimer_->stop();
-            recordAudioBtn_->setEnabled(true);
-            durationSpin_->setEnabled(true);
-            durationSlider_->setEnabled(true);
+        if (!self) return;
+
+        QMetaObject::invokeMethod(self.data(), [self, ok, samples]() {
+            if (!self) return;
+
+            self->recordTimer_->stop();
+            self->recordAudioBtn_->setEnabled(true);
+            self->durationSpin_->setEnabled(true);
+            self->durationSlider_->setEnabled(true);
 
             if (ok == 1 && samples > 0) {
-                outgoingSamples_.resize(static_cast<int>(samples));
-                std::memcpy(outgoingSamples_.data(), iBigBuf,
+                self->outgoingSamples_.resize(static_cast<int>(samples));
+                std::memcpy(self->outgoingSamples_.data(), iBigBuf,
                             static_cast<size_t>(samples) * sizeof(short));
-                hasOutgoingAudio_ = true;
+                self->hasOutgoingAudio_ = true;
 
-                previewAudioBtn_->setEnabled(true);
-                if (serial_->isOpen()) {
-                    sendAudioBtn_->setEnabled(true);
-                    broadcastAudioBtn_->setEnabled(true);
+                self->previewAudioBtn_->setEnabled(true);
+                if (self->serial_->isOpen()) {
+                    self->sendAudioBtn_->setEnabled(true);
+                    self->broadcastAudioBtn_->setEnabled(true);
                 }
 
-                recordProgress_->setValue(targetRecordSeconds_);
-                recordProgress_->setFormat(QString("Completed (%1s clip ready)").arg(targetRecordSeconds_));
-                updateAudioStatusLabel();
-                appendLog("Microphone recording completed.");
+                self->recordProgress_->setValue(self->targetRecordSeconds_);
+                self->recordProgress_->setFormat(
+                    QString("Completed (%1s clip ready)").arg(self->targetRecordSeconds_));
+                self->updateAudioStatusLabel();
+                self->appendLog("Microphone recording completed.");
             } else {
-                hasOutgoingAudio_ = false;
-                recordProgress_->setFormat("Recording failed — check microphone");
-                appendLog("Recording failed (check Windows microphone permissions/device).");
+                self->hasOutgoingAudio_ = false;
+                self->recordProgress_->setFormat("Recording failed — check microphone");
+                self->appendLog("Recording failed (check Windows microphone permissions/device).");
             }
         }, Qt::QueuedConnection);
     }).detach();
@@ -541,12 +586,53 @@ void ManagerWindow::sendAudio(bool isBroadcast) {
                                 ? Cms::BROADCAST_ID
                                 : static_cast<std::uint16_t>(targetIdSpin_->value());
 
-    const QByteArray packet = Cms::buildAudioPacket(myId, receiverId, outgoingSamples_);
+    const auto sampleCount = static_cast<std::uint32_t>(outgoingSamples_.size());
+    const int rawBytes = static_cast<int>(sampleCount * sizeof(qint16));
+
+    std::vector<std::uint8_t> payload = compressAudio(
+        outgoingSamples_.constData(),
+        static_cast<std::size_t>(outgoingSamples_.size()),
+        activeCompression_);
+
+    // FIX 4: never call xorCipher with an empty key.
+    const bool useXor = (encryptionCheck_ && encryptionCheck_->isChecked());
+    if (useXor) {
+        const std::string key = cipherKeyEdit_->text().toStdString();
+        if (key.empty()) {
+            appendLog("XOR encryption is ON but the key is empty. Enter a key or turn encryption off.");
+            return;
+        }
+        if (!payload.empty()) {
+            xorCipher(payload.data(), payload.size(), key);
+        }
+    }
+
+    QByteArray packet = buildAudioPacketV2(
+        myId,
+        receiverId,
+        static_cast<std::uint8_t>(activeCompression_),
+        sampleCount,
+        payload.data(),
+        static_cast<std::uint32_t>(payload.size()));
+
+    const std::uint16_t crc = computeCrc16(
+        packet.constData(),
+        static_cast<std::size_t>(packet.size()));
+    packet.append(static_cast<char>(crc & 0xFF));
+    packet.append(static_cast<char>((crc >> 8) & 0xFF));
+
     if (serial_->write(packet) == packet.size()) {
         recordSentContact(receiverId);
-        appendLog(QString("Sent %1s audio (%2 bytes) from ID %3 to %4.")
+        const double ratio = (payload.size() > 0)
+                                 ? static_cast<double>(rawBytes) / static_cast<double>(payload.size())
+                                 : 0.0;
+        appendLog(QString("Sent %1s audio [%2]: %3 B payload (%4 B wire, raw %5 B, %6x) ID %7 -> %8.")
                       .arg(targetRecordSeconds_)
+                      .arg(compressionModeName(activeCompression_))
+                      .arg(payload.size())
                       .arg(packet.size())
+                      .arg(rawBytes)
+                      .arg(ratio, 0, 'f', 2)
                       .arg(myId)
                       .arg(isBroadcast ? "ALL (65535)" : QString::number(receiverId)));
     } else {
@@ -576,11 +662,15 @@ void ManagerWindow::onSerialReadyRead() {
     rxBuffer_.append(serial_->readAll());
     const auto myId = static_cast<std::uint16_t>(myIdSpin_->value());
 
+    const std::uint64_t maxSamples =
+        static_cast<std::uint64_t>(Cms::DEFAULT_SAMPLE_RATE) * Cms::MAX_RECORD_SECONDS;
+
     while (rxBuffer_.size() >= 12) {
         const bool isMsg = (std::memcmp(rxBuffer_.constData(), "MSG1", 4) == 0);
         const bool isAud = (std::memcmp(rxBuffer_.constData(), "AUD1", 4) == 0);
+        const bool isAud2 = (std::memcmp(rxBuffer_.constData(), "AUD2", 4) == 0);
 
-        if (!isMsg && !isAud) {
+        if (!isMsg && !isAud && !isAud2) {
             rxBuffer_.remove(0, 1);
             continue;
         }
@@ -628,15 +718,113 @@ void ManagerWindow::onSerialReadyRead() {
                 ++ignoredIdCount_;
                 updateDiagnosticsSummary();
             }
+        } else if (isAud2) {
+            constexpr int hdrLen = 17;
+            if (rxBuffer_.size() < hdrLen + 2) break;
+
+            const auto compMode = static_cast<CompressionMode>(h[8]);
+            const std::uint32_t sampleCount =
+                static_cast<std::uint32_t>(h[9]) |
+                (static_cast<std::uint32_t>(h[10]) << 8) |
+                (static_cast<std::uint32_t>(h[11]) << 16) |
+                (static_cast<std::uint32_t>(h[12]) << 24);
+            const std::uint32_t payloadBytes =
+                static_cast<std::uint32_t>(h[13]) |
+                (static_cast<std::uint32_t>(h[14]) << 8) |
+                (static_cast<std::uint32_t>(h[15]) << 16) |
+                (static_cast<std::uint32_t>(h[16]) << 24);
+
+            // FIX 3: tight size limits, same as the Receiver.
+            if (sampleCount == 0 || sampleCount > maxSamples ||
+                payloadBytes == 0 || payloadBytes > maxSamples * 3) {
+                rxBuffer_.remove(0, 4);
+                continue;
+            }
+
+            // FIX 1: include the 2 CRC bytes in the packet size.
+            const int totalSize = hdrLen + static_cast<int>(payloadBytes) + 2;
+            if (rxBuffer_.size() < totalSize) break;
+
+            std::vector<std::uint8_t> buf(payloadBytes);
+            std::memcpy(buf.data(), rxBuffer_.constData() + hdrLen, payloadBytes);
+
+            const auto* crcPtr = reinterpret_cast<const unsigned char*>(
+                rxBuffer_.constData() + hdrLen + payloadBytes);
+            const std::uint16_t recvCrc =
+                static_cast<std::uint16_t>(crcPtr[0]) | (static_cast<std::uint16_t>(crcPtr[1]) << 8);
+
+            const std::uint16_t calcCrc = computeCrc16(
+                rxBuffer_.constData(),
+                static_cast<std::size_t>(hdrLen + static_cast<int>(payloadBytes)));
+
+            rxBuffer_.remove(0, totalSize);
+
+            if (receiverId == myId || receiverId == Cms::BROADCAST_ID) {
+                if (calcCrc != recvCrc) {
+                    ++crcErrorCount_;
+                    updateDiagnosticsSummary();
+                    appendLog(QString("[ERROR] Corrupted AUD2 from ID %1 (CRC-16 mismatch).").arg(senderId));
+                    continue;
+                }
+
+                // FIX 4: skip XOR if the key is empty.
+                const bool useXor = (encryptionCheck_ && encryptionCheck_->isChecked());
+                if (useXor) {
+                    const std::string key = cipherKeyEdit_->text().toStdString();
+                    if (!key.empty()) {
+                        xorCipher(buf.data(), buf.size(), key);
+                    }
+                }
+
+                std::vector<short> pcmOut;
+                if (!decompressAudio(buf.data(), buf.size(), compMode, sampleCount, pcmOut)) {
+                    appendLog(QString("[AUD2 DECOMPRESS FAILED from ID %1 (%2)]")
+                                  .arg(senderId)
+                                  .arg(compressionModeName(compMode)));
+                    continue;
+                }
+
+                receivedSamples_.resize(static_cast<int>(pcmOut.size()));
+                if (!pcmOut.empty()) {
+                    std::memcpy(receivedSamples_.data(), pcmOut.data(), pcmOut.size() * sizeof(short));
+                }
+
+                hasReceivedAudio_ = true;
+                receivedAudioUnread_ = true;
+                playReceivedAudioBtn_->setEnabled(true);
+                updateAudioStatusLabel();
+                recordReceivedContact(senderId);
+
+                ++rxAudioCount_;
+                updateDiagnosticsSummary();
+                QApplication::beep();
+
+                const double secs = static_cast<double>(pcmOut.size()) / Cms::DEFAULT_SAMPLE_RATE;
+                appendLog(QString("[INCOMING AUD2 from ID %1 (%2s, %3, %4 B)] -> Click 'Play Received Audio'.")
+                              .arg(senderId)
+                              .arg(secs, 0, 'f', 1)
+                              .arg(compressionModeName(compMode))
+                              .arg(payloadBytes));
+            } else {
+                ++ignoredIdCount_;
+                updateDiagnosticsSummary();
+            }
         } else {
             const std::uint32_t samples =
                 static_cast<std::uint32_t>(h[8]) |
                 (static_cast<std::uint32_t>(h[9]) << 8) |
                 (static_cast<std::uint32_t>(h[10]) << 16) |
                 (static_cast<std::uint32_t>(h[11]) << 24);
+
+            // FIX 2: bad header is dropped instead of stalling the buffer.
+            if (samples == 0 || samples > maxSamples) {
+                rxBuffer_.remove(0, 4);
+                continue;
+            }
+
             const int audioBytes = static_cast<int>(samples * sizeof(qint16));
             const int totalSize = 12 + audioBytes;
-            if (samples == 0 || rxBuffer_.size() < totalSize) break;
+            if (rxBuffer_.size() < totalSize) break;
 
             const QByteArray rawPcm = rxBuffer_.mid(12, audioBytes);
             rxBuffer_.remove(0, totalSize);
@@ -670,8 +858,8 @@ void ManagerWindow::refreshQueueView() {
     const bool byPriority = (viewModeCombo_ && viewModeCombo_->currentData().toInt() == 1);
     QVector<Cms::TextPacket> items;
     items.reserve(inboxQueue_.size());
-    for (const auto& pkt : inboxQueue_) {
-        items.push_back(pkt);
+    for (qsizetype i = 0; i < inboxQueue_.size(); ++i) {
+        items.push_back(inboxQueue_.at(i));
     }
 
     if (byPriority) {
@@ -835,20 +1023,55 @@ void ManagerWindow::runAudioLoopbackTest() {
     const std::string stdKey = (encryptionCheck_ && encryptionCheck_->isChecked())
     ? cipherKeyEdit_->text().toStdString()
     : std::string();
-    const QByteArray sampleText = "LOOPBACK_TEST";
-    std::vector<std::uint8_t> buf(sampleText.begin(), sampleText.end());
-    const std::uint16_t crcBefore = computeCrc16(buf.data(), buf.size());
-    xorCipher(buf.data(), buf.size(), stdKey);
-    xorCipher(buf.data(), buf.size(), stdKey);
-    const std::uint16_t crcAfter = computeCrc16(buf.data(), buf.size());
-    const bool ok = (crcBefore == crcAfter);
+    if (!diagLogView_) return;
 
-    if (diagLogView_) {
-        diagLogView_->append(QString("[%1] Codec/CRC Loopback (%2): %3 (CRC 0x%4)")
-                                 .arg(QTime::currentTime().toString("hh:mm:ss"),
-                                      compressionModeName(activeCompression_),
-                                      ok ? "PASS" : "FAIL",
-                                      QString::number(crcAfter, 16).toUpper()));
+    // Use the recorded clip if there is one; otherwise a 1-second synthetic test tone,
+    // so the test also works without a microphone.
+    std::vector<short> pcm;
+    QString source;
+    if (hasOutgoingAudio_ && !outgoingSamples_.isEmpty()) {
+        pcm.assign(outgoingSamples_.constBegin(), outgoingSamples_.constEnd());
+        source = QString("recorded clip, %1 samples").arg(pcm.size());
+    } else {
+        const int n = Cms::DEFAULT_SAMPLE_RATE;
+        pcm.resize(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            const double t = static_cast<double>(i) / Cms::DEFAULT_SAMPLE_RATE;
+            const double env = 0.5 + 0.5 * std::sin(2.0 * 3.14159265358979 * 3.0 * t);
+            pcm[static_cast<std::size_t>(i)] = static_cast<short>(
+                env * (9000.0 * std::sin(2.0 * 3.14159265358979 * 220.0 * t) +
+                       4000.0 * std::sin(2.0 * 3.14159265358979 * 880.0 * t)));
+        }
+        source = QString("synthetic tone, %1 samples (no clip recorded)").arg(pcm.size());
+    }
+
+    const QString stamp = QTime::currentTime().toString("hh:mm:ss");
+    diagLogView_->append(QString("[%1] Codec loopback on %2, XOR %3 (compress -> XOR -> CRC -> un-XOR -> decompress):")
+                             .arg(stamp, source, stdKey.empty() ? "OFF" : "ON"));
+
+    const CompressionMode modes[] = { CompressionMode::None, CompressionMode::MuLaw,
+                                     CompressionMode::Adpcm, CompressionMode::Rle };
+    for (const CompressionMode m : modes) {
+        const CodecTestResult r = runCodecRoundTrip(pcm.data(), pcm.size(), m, stdKey);
+        const bool lossless = (m == CompressionMode::None || m == CompressionMode::Rle);
+        const bool pass = r.ran && r.decoded && r.crcOk && (!lossless || r.exact);
+
+        QString quality;
+        if (!r.decoded) {
+            quality = "decode failed";
+        } else if (r.exact) {
+            quality = "exact match";
+        } else {
+            quality = QString("max error %1, SNR %2 dB").arg(r.maxError).arg(r.snrDb, 0, 'f', 1);
+        }
+
+        diagLogView_->append(QString("    %1%2: %3 | %4 B (%5x) | %6")
+                                 .arg(compressionModeName(m))
+                                 .arg(m == activeCompression_ ? " [selected]" : "")
+                                 .arg(pass ? "PASS" : "FAIL")
+                                 .arg(r.compressedBytes)
+                                 .arg(r.ratio, 0, 'f', 2)
+                                 .arg(quality));
     }
 }
 

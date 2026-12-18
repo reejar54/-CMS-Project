@@ -1,18 +1,21 @@
 #include "ReceiverWindow.h"
 #include "Phonebook.h"
 #include "sound.h"
+#include "Codec.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QApplication>
+#include <QPointer>
 #include <QTime>
 #include <QDateTime>
 #include <algorithm>
 #include <cstring>
 #include <thread>
 #include <functional>
+#include <vector>
 
 namespace {
 void playSamplesAsync(QPushButton* button, const QVector<qint16>& samples,
@@ -22,17 +25,18 @@ void playSamplesAsync(QPushButton* button, const QVector<qint16>& samples,
         return;
     }
 
-    if (button) button->setEnabled(false);
+    QPointer<QPushButton> safeBtn(button);
+    if (safeBtn) safeBtn->setEnabled(false);
     QVector<qint16> bufferCopy = samples;
 
-    std::thread([button, buf = std::move(bufferCopy), logFn]() mutable {
+    std::thread([safeBtn, buf = std::move(bufferCopy), logFn]() mutable {
         bool ok = false;
         if (InitializePlayback() != 0) {
             ok = (PlayBuffer(buf.data(), static_cast<long>(buf.size())) == 1);
             ClosePlayback();
         }
-        QMetaObject::invokeMethod(qApp, [button, ok, logFn]() {
-            if (button) button->setEnabled(true);
+        QMetaObject::invokeMethod(qApp, [safeBtn, ok, logFn]() {
+            if (safeBtn) safeBtn->setEnabled(true);
             logFn(ok ? "Audio playback finished." : "Audio playback failed (check output device).");
         }, Qt::QueuedConnection);
     }).detach();
@@ -218,7 +222,7 @@ void ReceiverWindow::toggleConnection() {
     }
 
     serial_->setPortName(portName);
-    serial_->setBaudRate(QSerialPort::Baud115200);
+    serial_->setBaudRate(QSerialPort::Baud115200); // baud rate
     serial_->setDataBits(QSerialPort::Data8);
     serial_->setParity(QSerialPort::NoParity);
     serial_->setStopBits(QSerialPort::OneStop);
@@ -250,19 +254,20 @@ void ReceiverWindow::onSerialReadyRead() {
     const auto myId = static_cast<std::uint16_t>(myIdSpin_->value());
 
     while (rxBuffer_.size() >= 12) {
-        const bool isMsg = (std::memcmp(rxBuffer_.constData(), "MSG1", 4) == 0);
-        const bool isAud = (std::memcmp(rxBuffer_.constData(), "AUD1", 4) == 0);
+        const bool isMsg1 = (std::memcmp(rxBuffer_.constData(), "MSG1", 4) == 0);
+        const bool isAud1 = (std::memcmp(rxBuffer_.constData(), "AUD1", 4) == 0);
+        const bool isAud2 = (std::memcmp(rxBuffer_.constData(), "AUD2", 4) == 0);
 
-        if (!isMsg && !isAud) {
+        if (!isMsg1 && !isAud1 && !isAud2) {
             rxBuffer_.remove(0, 1);
             continue;
         }
 
         const auto* h = reinterpret_cast<const unsigned char*>(rxBuffer_.constData());
-        const auto senderId = static_cast<std::uint16_t>(h[4]) | (static_cast<std::uint16_t>(h[5]) << 8);
+        const auto senderId   = static_cast<std::uint16_t>(h[4]) | (static_cast<std::uint16_t>(h[5]) << 8);
         const auto receiverId = static_cast<std::uint16_t>(h[6]) | (static_cast<std::uint16_t>(h[7]) << 8);
 
-        if (isMsg) {
+        if (isMsg1) {
             const std::uint8_t priority = h[8];
             const auto msgId = static_cast<std::uint16_t>(h[9]) | (static_cast<std::uint16_t>(h[10]) << 8);
             const std::uint8_t textLen = h[11];
@@ -278,10 +283,10 @@ void ReceiverWindow::onSerialReadyRead() {
 
             if (receiverId == myId || receiverId == Cms::BROADCAST_ID) {
                 Cms::TextPacket pkt;
-                pkt.senderId = static_cast<std::uint16_t>(senderId);
-                pkt.receiverId = static_cast<std::uint16_t>(receiverId);
+                pkt.senderId = senderId;
+                pkt.receiverId = receiverId;
                 pkt.priority = priority;
-                pkt.msgId = static_cast<std::uint16_t>(msgId);
+                pkt.msgId = msgId;
                 pkt.text = text;
                 pkt.isBroadcast = (receiverId == Cms::BROADCAST_ID);
 
@@ -303,15 +308,102 @@ void ReceiverWindow::onSerialReadyRead() {
                               .arg(msgId)
                               .arg(text));
             }
+        } else if (isAud2) {
+            constexpr int hdrLen = 17;
+            if (rxBuffer_.size() < hdrLen + 2) break;
+
+            const auto compMode = static_cast<CompressionMode>(h[8]);
+            const std::uint32_t sampleCount =
+                static_cast<std::uint32_t>(h[9])  | (static_cast<std::uint32_t>(h[10]) << 8) |
+                (static_cast<std::uint32_t>(h[11]) << 16) | (static_cast<std::uint32_t>(h[12]) << 24);
+            const std::uint32_t payloadBytes =
+                static_cast<std::uint32_t>(h[13]) | (static_cast<std::uint32_t>(h[14]) << 8) |
+                (static_cast<std::uint32_t>(h[15]) << 16) | (static_cast<std::uint32_t>(h[16]) << 24);
+
+            const std::uint64_t maxSamples =
+                static_cast<std::uint64_t>(Cms::DEFAULT_SAMPLE_RATE) * Cms::MAX_RECORD_SECONDS;
+            if (sampleCount == 0 || sampleCount > maxSamples ||
+                payloadBytes == 0 || payloadBytes > maxSamples * 3) {
+                rxBuffer_.remove(0, 4);
+                continue;
+            }
+
+            const int totalSize = hdrLen + static_cast<int>(payloadBytes) + 2;
+            if (rxBuffer_.size() < totalSize) break;
+
+            std::vector<std::uint8_t> wireAudio(payloadBytes);
+            if (payloadBytes > 0) {
+                std::memcpy(wireAudio.data(), rxBuffer_.constData() + hdrLen, payloadBytes);
+            }
+
+            const auto* crcPtr = reinterpret_cast<const unsigned char*>(
+                rxBuffer_.constData() + hdrLen + payloadBytes);
+            const std::uint16_t recvCrc =
+                static_cast<std::uint16_t>(crcPtr[0]) | (static_cast<std::uint16_t>(crcPtr[1]) << 8);
+
+            const std::uint16_t calcCrc = computeCrc16(
+                rxBuffer_.constData(),
+                static_cast<std::size_t>(hdrLen + static_cast<int>(payloadBytes)));
+
+            rxBuffer_.remove(0, totalSize);
+
+            if (receiverId != myId && receiverId != Cms::BROADCAST_ID) continue;
+
+            if (calcCrc != recvCrc) {
+                appendLog(QString("[ERROR] Corrupted AUD2 from ID %1 (CRC-16 mismatch).").arg(senderId));
+                continue;
+            }
+
+            // FIX: the Manager encrypts the audio with XOR, so the receiver has to undo it
+            // before decompressing. This flag and key must match the Manager's exactly.
+            constexpr bool kUseXorOnReceive = true;
+            const std::string rxCipherKey = "CMS2026";
+            if (kUseXorOnReceive && !wireAudio.empty() && !rxCipherKey.empty()) {
+                xorCipher(wireAudio.data(), wireAudio.size(), rxCipherKey);
+            }
+
+            std::vector<short> decoded;
+            if (!decompressAudio(wireAudio.data(), wireAudio.size(), compMode, sampleCount, decoded)) {
+                appendLog(QString("[ERROR] Failed to decompress AUD2 from ID %1.").arg(senderId));
+                continue;
+            }
+
+            receivedSamples_.resize(static_cast<int>(decoded.size()));
+            if (!decoded.empty()) {
+                std::memcpy(receivedSamples_.data(), decoded.data(), decoded.size() * sizeof(short));
+            }
+            hasReceivedAudio_ = true;
+            audioUnread_ = true;
+            playAudioBtn_->setEnabled(true);
+            updateAudioBadge();
+            recordReceivedContact(senderId);
+
+            QApplication::beep();
+            const double secs = static_cast<double>(decoded.size()) / Cms::DEFAULT_SAMPLE_RATE;
+            alertBanner_->setText(QString("NEW VOICE CLIP from ID %1 (%2s) — Ready to Play")
+                                      .arg(senderId)
+                                      .arg(secs, 0, 'f', 1));
+            alertBanner_->setStyleSheet(
+                "background-color: #3b2612; color: #fde68a; padding: 8px 12px; border-radius: 6px; font-weight: 700;");
+            appendLog(QString("[AUD2 %1 from ID %2 (%3s, %4 B)] -> Ready to play.")
+                          .arg(compressionModeName(compMode))
+                          .arg(senderId)
+                          .arg(secs, 0, 'f', 1)
+                          .arg(payloadBytes));
         } else {
             const std::uint32_t samples =
-                static_cast<std::uint32_t>(h[8]) |
-                (static_cast<std::uint32_t>(h[9]) << 8) |
-                (static_cast<std::uint32_t>(h[10]) << 16) |
-                (static_cast<std::uint32_t>(h[11]) << 24);
+                static_cast<std::uint32_t>(h[8])  | (static_cast<std::uint32_t>(h[9]) << 8) |
+                (static_cast<std::uint32_t>(h[10]) << 16) | (static_cast<std::uint32_t>(h[11]) << 24);
+            const std::uint64_t maxSamples =
+                static_cast<std::uint64_t>(Cms::DEFAULT_SAMPLE_RATE) * Cms::MAX_RECORD_SECONDS;
+            if (samples == 0 || samples > maxSamples) {
+                rxBuffer_.remove(0, 4);
+                continue;
+            }
+
             const int audioBytes = static_cast<int>(samples * sizeof(qint16));
             const int totalSize = 12 + audioBytes;
-            if (samples == 0 || rxBuffer_.size() < totalSize) break;
+            if (rxBuffer_.size() < totalSize) break;
 
             const QByteArray rawPcm = rxBuffer_.mid(12, audioBytes);
             rxBuffer_.remove(0, totalSize);
@@ -344,8 +436,8 @@ void ReceiverWindow::refreshQueueView() {
     const bool byPriority = (viewModeCombo_ && viewModeCombo_->currentData().toInt() == 1);
     QVector<Cms::TextPacket> items;
     items.reserve(inboxQueue_.size());
-    for (const auto& pkt : inboxQueue_) {
-        items.push_back(pkt);
+    for (int i = 0; i < inboxQueue_.size(); ++i) {
+        items.push_back(inboxQueue_.at(i));
     }
 
     if (byPriority) {

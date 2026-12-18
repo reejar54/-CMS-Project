@@ -1,3 +1,4 @@
+// CmsProtocol.h
 #pragma once
 
 #include <QString>
@@ -196,6 +197,44 @@ inline QByteArray buildAudioPacket(std::uint16_t senderId,
     out.append(reinterpret_cast<const char*>(header), sizeof(header));
     out.append(reinterpret_cast<const char*>(pcmSamples.constData()),
                static_cast<int>(sampleCount * sizeof(qint16)));
+    return out;
+}
+
+inline QByteArray buildAudioPacketV2(std::uint16_t senderId,
+                                     std::uint16_t receiverId,
+                                     std::uint8_t compMode,
+                                     std::uint32_t sampleCount,
+                                     const std::uint8_t* payload,
+                                     std::uint32_t payloadBytes) {
+    // [0..3]   "AUD2"
+    // [4..5]   senderId (LE)
+    // [6..7]   receiverId (LE)
+    // [8]      compMode (0=None, 1=MuLaw, 2=Rle)
+    // [9..12]  sampleCount (uint32 LE)
+    // [13..16] payloadBytes (uint32 LE)
+    const unsigned char header[17] = {
+        'A', 'U', 'D', '2',
+        static_cast<unsigned char>(senderId),
+        static_cast<unsigned char>(senderId >> 8),
+        static_cast<unsigned char>(receiverId),
+        static_cast<unsigned char>(receiverId >> 8),
+        compMode,
+        static_cast<unsigned char>(sampleCount),
+        static_cast<unsigned char>(sampleCount >> 8),
+        static_cast<unsigned char>(sampleCount >> 16),
+        static_cast<unsigned char>(sampleCount >> 24),
+        static_cast<unsigned char>(payloadBytes),
+        static_cast<unsigned char>(payloadBytes >> 8),
+        static_cast<unsigned char>(payloadBytes >> 16),
+        static_cast<unsigned char>(payloadBytes >> 24)
+    };
+
+    QByteArray out;
+    out.reserve(17 + static_cast<int>(payloadBytes));
+    out.append(reinterpret_cast<const char*>(header), sizeof(header));
+    if (payload && payloadBytes > 0) {
+        out.append(reinterpret_cast<const char*>(payload), static_cast<int>(payloadBytes));
+    }
     return out;
 }
 
