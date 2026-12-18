@@ -1,0 +1,394 @@
+#include "ReceiverWindow.h"
+#include "sound.h"
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QApplication>
+#include <QTime>
+#include <cstring>
+#include <thread>
+#include <functional>
+
+namespace {
+void playSamplesAsync(QPushButton* button, const QVector<qint16>& samples,
+                      std::function<void(const QString&)> logFn) {
+    if (samples.isEmpty()) {
+        logFn("No audio samples to play.");
+        return;
+    }
+
+    if (button) button->setEnabled(false);
+    QVector<qint16> bufferCopy = samples;
+
+    std::thread([button, buf = std::move(bufferCopy), logFn]() mutable {
+        bool ok = false;
+        if (InitializePlayback() != 0) {
+            ok = (PlayBuffer(buf.data(), static_cast<long>(buf.size())) == 1);
+            ClosePlayback();
+        }
+        QMetaObject::invokeMethod(qApp, [button, ok, logFn]() {
+            if (button) button->setEnabled(true);
+            logFn(ok ? "Audio playback finished." : "Audio playback failed (check output device).");
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+} // namespace
+
+ReceiverWindow::ReceiverWindow(QWidget* parent)
+    : QMainWindow(parent),
+    serial_(new QSerialPort(this)) {
+    setupUi();
+    refreshPorts();
+
+    connect(refreshBtn_, &QPushButton::clicked, this, &ReceiverWindow::refreshPorts);
+    connect(connectBtn_, &QPushButton::clicked, this, &ReceiverWindow::toggleConnection);
+    connect(dequeueBtn_, &QPushButton::clicked, this, &ReceiverWindow::readNextQueuedMessage);
+    connect(clearQueueBtn_, &QPushButton::clicked, this, &ReceiverWindow::clearQueuedMessages);
+    connect(clearLogBtn_, &QPushButton::clicked, this, &ReceiverWindow::clearInboxLog);
+    connect(playAudioBtn_, &QPushButton::clicked, this, &ReceiverWindow::playReceivedAudio);
+    connect(serial_, &QSerialPort::readyRead, this, &ReceiverWindow::onSerialReadyRead);
+}
+
+ReceiverWindow::~ReceiverWindow() {
+    if (serial_->isOpen()) {
+        serial_->close();
+    }
+}
+
+void ReceiverWindow::setupUi() {
+    setWindowTitle("CMS Worker Receiver Station — Automatic Inbox & Voice");
+    resize(920, 660);
+
+    auto* central = new QWidget(this);
+    auto* rootLayout = new QVBoxLayout(central);
+    rootLayout->setSpacing(10);
+    rootLayout->setContentsMargins(14, 14, 14, 14);
+
+    // 1. Port & Worker ID
+    auto* topGroup = new QGroupBox("Worker Station Setup (Auto-Listens for ID & Broadcast 65535)", this);
+    auto* topGrid = new QGridLayout(topGroup);
+
+    portCombo_ = new QComboBox(this);
+    refreshBtn_ = new QPushButton("Refresh Ports", this);
+    refreshBtn_->setObjectName("secondaryBtn");
+    connectBtn_ = new QPushButton("Start Listening", this);
+
+    myIdSpin_ = new QSpinBox(this);
+    myIdSpin_->setRange(0, 65534);
+    myIdSpin_->setValue(101);
+
+    alertBanner_ = new QLabel("Standby — Connect a COM port to receive messages automatically", this);
+    alertBanner_->setStyleSheet(
+        "background-color: #1e293b; color: #cbd5e1; padding: 8px 12px; border-radius: 6px; font-weight: 600;");
+
+    topGrid->addWidget(new QLabel("COM Port:", this), 0, 0);
+    topGrid->addWidget(portCombo_, 0, 1, 1, 2);
+    topGrid->addWidget(refreshBtn_, 0, 3);
+    topGrid->addWidget(connectBtn_, 0, 4);
+
+    topGrid->addWidget(new QLabel("Worker ID (0-65534):", this), 1, 0);
+    topGrid->addWidget(myIdSpin_, 1, 1);
+    topGrid->addWidget(alertBanner_, 1, 2, 1, 3);
+
+    rootLayout->addWidget(topGroup);
+
+    // 2. Inbox Queue & Voice Notification Controls
+    auto* actionGroup = new QGroupBox("Inbox Queue & Voice Playback", this);
+    auto* actionRow = new QHBoxLayout(actionGroup);
+
+    queueCountLabel_ = new QLabel("Queued messages: 0", this);
+    queueCountLabel_->setStyleSheet("font-weight: 600; color: #93c5fd;");
+
+    dequeueBtn_ = new QPushButton("Read & Pop Oldest Message", this);
+    dequeueBtn_->setObjectName("secondaryBtn");
+    dequeueBtn_->setEnabled(false);
+
+    clearQueueBtn_ = new QPushButton("Clear Queue", this);
+    clearQueueBtn_->setObjectName("secondaryBtn");
+    clearQueueBtn_->setEnabled(false);
+
+    clearLogBtn_ = new QPushButton("Clear Log", this);
+    clearLogBtn_->setObjectName("secondaryBtn");
+
+    playAudioBtn_ = new QPushButton("Play Received Audio", this);
+    playAudioBtn_->setEnabled(false);
+
+    audioStateLabel_ = new QLabel("Voice clip: None", this);
+    audioStateLabel_->setStyleSheet("color: #94a3b8;");
+
+    actionRow->addWidget(queueCountLabel_);
+    actionRow->addWidget(dequeueBtn_);
+    actionRow->addWidget(clearQueueBtn_);
+    actionRow->addWidget(clearLogBtn_);
+    actionRow->addSpacing(10);
+    actionRow->addWidget(playAudioBtn_);
+    actionRow->addWidget(audioStateLabel_, 1);
+
+    rootLayout->addWidget(actionGroup);
+
+    // 3. Lower Split: Received Phonebook + Incoming Feed
+    auto* lowerRow = new QHBoxLayout();
+
+    auto* pbGroup = new QGroupBox("Received Phonebook (Sender IDs)", this);
+    auto* pbLayout = new QVBoxLayout(pbGroup);
+    receivedTable_ = new QTableWidget(0, 3, this);
+    receivedTable_->setHorizontalHeaderLabels({ "Sender ID", "Received", "Last Seen" });
+    receivedTable_->horizontalHeader()->setStretchLastSection(true);
+    receivedTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    receivedTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    pbLayout->addWidget(receivedTable_);
+
+    auto* feedGroup = new QGroupBox("Incoming Messages & Notifications", this);
+    auto* feedLayout = new QVBoxLayout(feedGroup);
+    inboxView_ = new QTextEdit(this);
+    inboxView_->setReadOnly(true);
+    feedLayout->addWidget(inboxView_);
+
+    lowerRow->addWidget(pbGroup, 1);
+    lowerRow->addWidget(feedGroup, 1);
+    rootLayout->addLayout(lowerRow, 1);
+
+    setCentralWidget(central);
+}
+
+void ReceiverWindow::refreshPorts() {
+    Cms::populateComPorts(portCombo_);
+    const bool hasPort = !portCombo_->currentData().toString().isEmpty();
+    if (!serial_->isOpen()) {
+        connectBtn_->setEnabled(hasPort);
+    }
+    appendLog(QString("Scanned COM ports: %1 found.")
+                  .arg(hasPort ? QString::number(portCombo_->count()) : QString("0")));
+}
+
+void ReceiverWindow::toggleConnection() {
+    if (serial_->isOpen()) {
+        serial_->close();
+        connectBtn_->setText("Start Listening");
+        portCombo_->setEnabled(true);
+        refreshBtn_->setEnabled(true);
+        myIdSpin_->setEnabled(true);
+        alertBanner_->setText("Stopped listening — COM port closed");
+        alertBanner_->setStyleSheet(
+            "background-color: #2a1d24; color: #fca5a5; padding: 8px 12px; border-radius: 6px; font-weight: 600;");
+        appendLog("Stopped serial listener.");
+        return;
+    }
+
+    const QString portName = portCombo_->currentData().toString();
+    if (portName.isEmpty()) {
+        appendLog("Select a valid COM port first.");
+        return;
+    }
+
+    serial_->setPortName(portName);
+    serial_->setBaudRate(QSerialPort::Baud115200);
+    serial_->setDataBits(QSerialPort::Data8);
+    serial_->setParity(QSerialPort::NoParity);
+    serial_->setStopBits(QSerialPort::OneStop);
+    serial_->setFlowControl(QSerialPort::NoFlowControl);
+
+    if (!serial_->open(QIODevice::ReadOnly)) {
+        appendLog(QString("Failed to open %1: %2").arg(portName, serial_->errorString()));
+        return;
+    }
+
+    rxBuffer_.clear();
+    connectBtn_->setText("Stop Listening");
+    portCombo_->setEnabled(false);
+    refreshBtn_->setEnabled(false);
+    myIdSpin_->setEnabled(false);
+    alertBanner_->setText(QString("Listening on %1 for ID %2 & Broadcast (65535)")
+                              .arg(portName)
+                              .arg(myIdSpin_->value()));
+    alertBanner_->setStyleSheet(
+        "background-color: #132a24; color: #6ee7b7; padding: 8px 12px; border-radius: 6px; font-weight: 600;");
+    appendLog(QString("Listening on %1 at 115200 baud.").arg(portName));
+}
+
+void ReceiverWindow::onSerialReadyRead() {
+    rxBuffer_.append(serial_->readAll());
+    const auto myId = static_cast<std::uint16_t>(myIdSpin_->value());
+
+    while (rxBuffer_.size() >= 12) {
+        const bool isMsg = (std::memcmp(rxBuffer_.constData(), "MSG1", 4) == 0);
+        const bool isAud = (std::memcmp(rxBuffer_.constData(), "AUD1", 4) == 0);
+
+        if (!isMsg && !isAud) {
+            rxBuffer_.remove(0, 1);
+            continue;
+        }
+
+        const auto* h = reinterpret_cast<const unsigned char*>(rxBuffer_.constData());
+        const auto senderId = static_cast<std::uint16_t>(h[4]) | (static_cast<std::uint16_t>(h[5]) << 8);
+        const auto receiverId = static_cast<std::uint16_t>(h[6]) | (static_cast<std::uint16_t>(h[7]) << 8);
+
+        if (isMsg) {
+            const std::uint8_t priority = h[8];
+            const auto msgId = static_cast<std::uint16_t>(h[9]) | (static_cast<std::uint16_t>(h[10]) << 8);
+            const std::uint8_t textLen = h[11];
+            if (textLen == 0 || textLen > Cms::MAX_TEXT_LEN) {
+                rxBuffer_.remove(0, 4);
+                continue;
+            }
+            const int totalSize = 12 + static_cast<int>(textLen);
+            if (rxBuffer_.size() < totalSize) break;
+
+            const QString text = QString::fromUtf8(rxBuffer_.constData() + 12, textLen);
+            rxBuffer_.remove(0, totalSize);
+
+            if (receiverId == myId || receiverId == Cms::BROADCAST_ID) {
+                Cms::TextPacket pkt;
+                pkt.senderId = senderId;
+                pkt.receiverId = receiverId;
+                pkt.priority = priority;
+                pkt.msgId = msgId;
+                pkt.text = text;
+                pkt.isBroadcast = (receiverId == Cms::BROADCAST_ID);
+
+                inboxQueue_.enqueue(pkt);
+                dequeueBtn_->setEnabled(true);
+                clearQueueBtn_->setEnabled(true);
+                queueCountLabel_->setText(QString("Queued messages: %1").arg(inboxQueue_.size()));
+                recordReceivedContact(senderId);
+
+                QApplication::beep();
+                alertBanner_->setText(QString("NEW %1 from ID %2 (Prio %3)")
+                                          .arg(pkt.isBroadcast ? "BROADCAST" : "MESSAGE")
+                                          .arg(senderId)
+                                          .arg(priority));
+                alertBanner_->setStyleSheet(
+                    "background-color: #1e3a5f; color: #bae6fd; padding: 8px 12px; border-radius: 6px; font-weight: 700;");
+                appendLog(QString("[%1 from ID %2 | Prio %3 | #%4]: %5")
+                              .arg(pkt.isBroadcast ? "BROADCAST" : "MSG")
+                              .arg(senderId)
+                              .arg(priority)
+                              .arg(msgId)
+                              .arg(text));
+            }
+        } else {
+            const std::uint32_t samples =
+                static_cast<std::uint32_t>(h[8]) |
+                (static_cast<std::uint32_t>(h[9]) << 8) |
+                (static_cast<std::uint32_t>(h[10]) << 16) |
+                (static_cast<std::uint32_t>(h[11]) << 24);
+            const int audioBytes = static_cast<int>(samples * sizeof(qint16));
+            const int totalSize = 12 + audioBytes;
+            if (samples == 0 || rxBuffer_.size() < totalSize) break;
+
+            const QByteArray rawPcm = rxBuffer_.mid(12, audioBytes);
+            rxBuffer_.remove(0, totalSize);
+
+            if (receiverId == myId || receiverId == Cms::BROADCAST_ID) {
+                receivedSamples_.resize(static_cast<int>(samples));
+                std::memcpy(receivedSamples_.data(), rawPcm.constData(), static_cast<size_t>(audioBytes));
+                hasReceivedAudio_ = true;
+                audioUnread_ = true;
+                playAudioBtn_->setEnabled(true);
+                updateAudioBadge();
+                recordReceivedContact(senderId);
+
+                QApplication::beep();
+                const double secs = static_cast<double>(samples) / Cms::DEFAULT_SAMPLE_RATE;
+                alertBanner_->setText(QString("NEW VOICE CLIP from ID %1 (%2s) — Ready to Play")
+                                          .arg(senderId)
+                                          .arg(secs, 0, 'f', 1));
+                alertBanner_->setStyleSheet(
+                    "background-color: #3b2612; color: #fde68a; padding: 8px 12px; border-radius: 6px; font-weight: 700;");
+                appendLog(QString("[NEW AUDIO from ID %1 (%2s)] -> Click 'Play Received Audio' to listen.")
+                              .arg(senderId)
+                              .arg(secs, 0, 'f', 1));
+            }
+        }
+    }
+}
+
+void ReceiverWindow::readNextQueuedMessage() {
+    if (inboxQueue_.isEmpty()) {
+        dequeueBtn_->setEnabled(false);
+        clearQueueBtn_->setEnabled(false);
+        return;
+    }
+
+    const Cms::TextPacket pkt = inboxQueue_.dequeue();
+    queueCountLabel_->setText(QString("Queued messages: %1").arg(inboxQueue_.size()));
+    dequeueBtn_->setEnabled(!inboxQueue_.isEmpty());
+    clearQueueBtn_->setEnabled(!inboxQueue_.isEmpty());
+
+    appendLog(QString("[POPPED #%1 from ID %2 | Prio %3]: %4")
+                  .arg(pkt.msgId)
+                  .arg(pkt.senderId)
+                  .arg(pkt.priority)
+                  .arg(pkt.text));
+}
+
+void ReceiverWindow::clearQueuedMessages() {
+    inboxQueue_.clear();
+    queueCountLabel_->setText("Queued messages: 0");
+    dequeueBtn_->setEnabled(false);
+    clearQueueBtn_->setEnabled(false);
+    appendLog("Cleared all queued messages.");
+}
+
+void ReceiverWindow::clearInboxLog() {
+    inboxView_->clear();
+    appendLog("Cleared incoming messages log.");
+}
+
+void ReceiverWindow::playReceivedAudio() {
+    if (!hasReceivedAudio_ || receivedSamples_.isEmpty()) {
+        appendLog("No received audio clip available.");
+        return;
+    }
+
+    const double secs = static_cast<double>(receivedSamples_.size()) / Cms::DEFAULT_SAMPLE_RATE;
+    audioUnread_ = false;
+    updateAudioBadge();
+    appendLog(QString("Playing received voice message (%1s, %2 samples)...")
+                  .arg(secs, 0, 'f', 1)
+                  .arg(receivedSamples_.size()));
+
+    playSamplesAsync(playAudioBtn_, receivedSamples_, [this](const QString& msg) {
+        appendLog(msg);
+    });
+}
+
+void ReceiverWindow::recordReceivedContact(std::uint16_t senderId) {
+    ContactStats& stats = receivedContacts_[senderId];
+    stats.count += 1;
+    stats.lastTime = QDateTime::currentDateTime();
+    refreshReceivedPhonebookTable();
+}
+
+void ReceiverWindow::refreshReceivedPhonebookTable() {
+    receivedTable_->setRowCount(receivedContacts_.size());
+    int row = 0;
+    for (auto it = receivedContacts_.constBegin(); it != receivedContacts_.constEnd(); ++it, ++row) {
+        receivedTable_->setItem(row, 0, new QTableWidgetItem(QString::number(it.key())));
+        receivedTable_->setItem(row, 1, new QTableWidgetItem(QString::number(it.value().count)));
+        receivedTable_->setItem(row, 2, new QTableWidgetItem(it.value().lastTime.toString("hh:mm:ss")));
+    }
+}
+
+void ReceiverWindow::updateAudioBadge() {
+    if (!hasReceivedAudio_) {
+        audioStateLabel_->setText("Voice clip: None");
+        audioStateLabel_->setStyleSheet("color: #94a3b8;");
+        return;
+    }
+    const double secs = static_cast<double>(receivedSamples_.size()) / Cms::DEFAULT_SAMPLE_RATE;
+    if (audioUnread_) {
+        audioStateLabel_->setText(QString("Voice clip: %1s [UNREAD]").arg(secs, 0, 'f', 1));
+        audioStateLabel_->setStyleSheet("color: #fbbf24; font-weight: 700;");
+    } else {
+        audioStateLabel_->setText(QString("Voice clip: %1s [REPLAY AVAILABLE]").arg(secs, 0, 'f', 1));
+        audioStateLabel_->setStyleSheet("color: #60a5fa; font-weight: 600;");
+    }
+}
+
+void ReceiverWindow::appendLog(const QString& line) {
+    inboxView_->append(QString("[%1] %2")
+                           .arg(QTime::currentTime().toString("hh:mm:ss"), line));
+}
