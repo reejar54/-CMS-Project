@@ -744,6 +744,8 @@ CMakeFiles/working.dir/ManagerWindow.cpp.obj: \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qguiapplication.h \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qinputmethod.h \
  C:/Qt/6.12.1/mingw_64/include/QtGui/qguiapplication_platform.h \
+ C:/Qt/6.12.1/mingw_64/include/QtCore/QPointer \
+ C:/Qt/6.12.1/mingw_64/include/QtCore/qpointer.h \
  C:/Qt/6.12.1/mingw_64/include/QtCore/QTime \
  C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/thread \
  C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/bits/std_thread.h \

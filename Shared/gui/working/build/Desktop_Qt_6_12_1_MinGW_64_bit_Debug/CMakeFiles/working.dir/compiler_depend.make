@@ -126,6 +126,7 @@ CMakeFiles/working.dir/ManagerWindow.cpp.obj: C:/Users/rajio/OneDrive/Desktop/gu
   C:/Qt/6.12.1/mingw_64/include/QtCore/QByteArray \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QDateTime \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QMap \
+  C:/Qt/6.12.1/mingw_64/include/QtCore/QPointer \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QQueue \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QString \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QTime \
@@ -220,6 +221,7 @@ CMakeFiles/working.dir/ManagerWindow.cpp.obj: C:/Users/rajio/OneDrive/Desktop/gu
   C:/Qt/6.12.1/mingw_64/include/QtCore/qoverload.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpair.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpoint.h \
+  C:/Qt/6.12.1/mingw_64/include/QtCore/qpointer.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qprocessordetection.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qproperty.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpropertyprivate.h \
@@ -1304,6 +1306,7 @@ CMakeFiles/working.dir/ReceiverWindow.cpp.obj: C:/Users/rajio/OneDrive/Desktop/g
   C:/Qt/6.12.1/mingw_64/include/QtCore/QByteArray \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QDateTime \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QMap \
+  C:/Qt/6.12.1/mingw_64/include/QtCore/QPointer \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QQueue \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QString \
   C:/Qt/6.12.1/mingw_64/include/QtCore/QTime \
@@ -1397,6 +1400,7 @@ CMakeFiles/working.dir/ReceiverWindow.cpp.obj: C:/Users/rajio/OneDrive/Desktop/g
   C:/Qt/6.12.1/mingw_64/include/QtCore/qoverload.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpair.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpoint.h \
+  C:/Qt/6.12.1/mingw_64/include/QtCore/qpointer.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qprocessordetection.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qproperty.h \
   C:/Qt/6.12.1/mingw_64/include/QtCore/qpropertyprivate.h \
@@ -2031,6 +2035,7 @@ CMakeFiles/working.dir/ReceiverWindow.cpp.obj: C:/Users/rajio/OneDrive/Desktop/g
   C:/Qt/Tools/mingw1510_64/x86_64-w64-mingw32/include/wtypes.h \
   C:/Qt/Tools/mingw1510_64/x86_64-w64-mingw32/include/wtypesbase.h \
   C:/Users/rajio/OneDrive/Desktop/gui/working/CmsProtocol.h \
+  C:/Users/rajio/OneDrive/Desktop/gui/working/Codec.h \
   C:/Users/rajio/OneDrive/Desktop/gui/working/Phonebook.h \
   C:/Users/rajio/OneDrive/Desktop/gui/working/ReceiverWindow.h \
   C:/Users/rajio/OneDrive/Desktop/gui/working/sound.h
@@ -4026,9 +4031,9 @@ C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/bits/stl_
 
 C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/compare:
 
-C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/concepts:
-
 C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/tr1/poly_hermite.tcc:
+
+C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/concepts:
 
 C:/Qt/Tools/mingw1510_64/lib/gcc/x86_64-w64-mingw32/15.1.0/include/c++/clocale:
 
@@ -4289,6 +4294,8 @@ C:/Qt/6.12.1/mingw_64/include/QtCore/qminmax.h:
 C:/Qt/6.12.1/mingw_64/include/QtWidgets/qpushbutton.h:
 
 C:/Qt/6.12.1/mingw_64/include/QtCore/QMap:
+
+C:/Qt/6.12.1/mingw_64/include/QtCore/QPointer:
 
 C:/Qt/6.12.1/mingw_64/include/QtCore/QQueue:
 
@@ -4559,6 +4566,8 @@ C:/Qt/6.12.1/mingw_64/include/QtCore/qpair.h:
 C:/Qt/6.12.1/mingw_64/include/QtGui/qfontvariableaxis.h:
 
 C:/Qt/6.12.1/mingw_64/include/QtCore/qpoint.h:
+
+C:/Qt/6.12.1/mingw_64/include/QtCore/qpointer.h:
 
 C:/Qt/6.12.1/mingw_64/include/QtCore/qprocessordetection.h:
 
